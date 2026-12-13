@@ -961,34 +961,34 @@ hits=18 misses=3 depth=2</pre>
           <div class="section-head">
             <h2 id="current-title">このプロジェクトの現在地</h2>
             <p>
-              いまはPhase 00の土台がほぼ揃い、Phase 01の最初にいる。crateを増やす段階ではなく、
-              まず1件のレコードを正しくバイト列へ変換し、元へ戻せるようにする段階。
+              V1は永続B+Tree・WAL・トランザクション・CLIを接続した。
+              ここからは手元で動かし、復旧とI/Oを観察する。
             </p>
           </div>
           <div class="current-grid">
             <article class="card current-card">
               <div class="status-line">
-                <span class="status-badge">NOW · PHASE 01</span>
+                <span class="status-badge">V1 · EMBEDDED KV</span>
               </div>
-              <h3>次の一本道</h3>
-              <p>以下を上から順に進めれば、最初の「再起動しても消えないKVストア」まで到達する。</p>
+              <h3>動作確認</h3>
+              <p>READMEの操作例を使う。</p>
               <ol class="next-order">
-                <li><code>Record::encode / decode</code> と境界値テスト</li>
-                <li>レコードをファイル末尾へ追記するログ</li>
-                <li>起動時に全レコードを読み、key → offset を復元</li>
-                <li><code>put / get / delete</code> を公開APIにまとめる</li>
-                <li>再起動・末尾切断・checksum破損テスト</li>
+                <li><code>cargo run -p cli -- open data.db</code></li>
+                <li><code>put k value</code> で書き込む</li>
+                <li><code>.wal</code> と <code>flush</code> 前後の統計を比較する</li>
+                <li>再起動して <code>get k</code> と <code>scan a z</code></li>
+                <li>復旧テストと比較実験は docs/testing.md を参照</li>
               </ol>
             </article>
             <article class="card current-card">
               <h3>既存ファイルの役割</h3>
               <dl class="file-map">
-                <div><dt><code>storage/src/record.rs</code></dt><dd>現在の主作業場所。Recordの形はあるが、encode / decodeは未実装。</dd></div>
+                <div><dt><code>storage/src/record.rs</code></dt><dd>追記ログ・WALのレコードとCRC。</dd></div>
                 <div><dt><code>storage/src/error.rs</code></dt><dd>I/O、サイズ超過、切断、checksum不一致などのエラー型は実装済み。</dd></div>
-                <div><dt><code>storage/tests/</code></dt><dd>公開APIのプロパティテストとクラッシュ復旧テストの置き場。現在は空。</dd></div>
-                <div><dt><code>index</code></dt><dd>Phase 04でB+Treeを実装するcrate。今は触らなくてよい。</dd></div>
-                <div><dt><code>transaction</code></dt><dd>Phase 07のcommit / rollback・排他制御。storage完成後に進む。</dd></div>
-                <div><dt><code>cli</code></dt><dd>Phase 08で公開APIを人が操作する入口にする。最後につなぐ。</dd></div>
+                <div><dt><code>storage/tests/</code></dt><dd>公開APIのプロパティテストとクラッシュ復旧テストの置き場。</dd></div>
+                <div><dt><code>index</code></dt><dd>B+Tree、LRU、ページ化と範囲検索。</dd></div>
+                <div><dt><code>transaction</code></dt><dd>DBの公開API、排他制御、WAL、checkpoint。</dd></div>
+                <div><dt><code>cli</code></dt><dd>tinydbの対話・バッチ実行と観測。</dd></div>
               </dl>
             </article>
           </div>
