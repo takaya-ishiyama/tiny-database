@@ -17,6 +17,10 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "cli"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "transaction",
+]
 
 [[package]]
 name = "crc32fast"
@@ -58,6 +62,7 @@ dependencies = [
 name = "index"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "storage",
  "tempfile",
 ]
@@ -123,6 +128,12 @@ dependencies = [
 [[package]]
 name = "transaction"
 version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "index",
+ "storage",
+ "tempfile",
+]
 
 [[package]]
 name = "windows-link"

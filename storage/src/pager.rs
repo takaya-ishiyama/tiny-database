@@ -22,13 +22,19 @@ pub struct Pager {
 
 impl Pager {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
 
+        Self::from_file(file)
+    }
+
+    /// Open an existing page file or initialize a new, empty staging file.
+    pub fn from_file(mut file: File) -> Result<Self> {
+        file.rewind()?;
         let file_size = file.metadata()?.len();
 
         if file_size == 0 {
@@ -85,6 +91,13 @@ impl Pager {
     }
 
     pub fn write_page(&mut self, page_id: PageId, page: &[u8; PAGE_SIZE]) -> Result<()> {
+        self.write_buffered(page_id, page)?;
+        self.file.sync_data()?;
+        Ok(())
+    }
+
+    /// For an unpublished checkpoint only. Caller must sync before publishing.
+    pub fn write_buffered(&mut self, page_id: PageId, page: &[u8; PAGE_SIZE]) -> Result<()> {
         let page_count = self.page_count()?;
         if page_id >= page_count {
             return Err(Error::PageOutOfBounds {
@@ -96,7 +109,18 @@ impl Pager {
         let offset = Self::page_offset(page_id);
         self.file.seek(SeekFrom::Start(offset))?;
         self.file.write_all(page)?;
-        self.file.sync_data()?;
+        Ok(())
+    }
+
+    /// Extend an unpublished checkpoint without syncing one zero page at a time.
+    pub fn reserve_page(&mut self) -> Result<PageId> {
+        let id = self.page_count()?;
+        self.file.set_len(Self::page_offset(id + 1))?;
+        Ok(id)
+    }
+
+    pub fn sync(&self) -> Result<()> {
+        self.file.sync_all()?;
         Ok(())
     }
 

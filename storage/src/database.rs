@@ -30,6 +30,11 @@ impl Database {
         Ok(Self { log, index })
     }
 
+    /// Reclaim overwritten records and tombstones from the legacy log.
+    pub fn compact(&mut self) -> Result<()> {
+        self.log.compact(&self.index)
+    }
+
     pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
         self.index.get(key).map(Vec::as_slice)
     }

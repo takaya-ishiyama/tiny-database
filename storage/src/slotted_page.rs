@@ -112,7 +112,7 @@ impl SlottedPage {
         Ok(Self { bytes })
     }
     pub fn delete(&mut self, slot_id: &SlotId) -> bool {
-        if self.is_invalid_slot_id(slot_id) {
+        if self.get(slot_id).is_none() {
             return false;
         }
         let slot_start = HEADER_SIZE + *slot_id as usize * SLOT_SIZE;

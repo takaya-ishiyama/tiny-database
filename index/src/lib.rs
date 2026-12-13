@@ -1,9 +1,12 @@
+mod buffer;
 mod page;
+mod snapshot;
+pub use buffer::Metrics;
+pub use snapshot::{Row, Snapshot};
 
 use storage::heap_file::RecordId;
 
-const MAX_LEAF_ENTRIES: usize = 3;
-const MAX_INTERNAL_KEYS: usize = 3;
+const DEMO_ORDER: usize = 3;
 
 enum Node {
     Leaf(LeafNode),
@@ -36,7 +39,12 @@ impl BPlusTree {
         }
     }
     pub fn insert(&mut self, key: Vec<u8>, record_id: RecordId) {
-        let split = self.root.insert(key, record_id);
+        self.insert_with_limit(key, record_id, DEMO_ORDER);
+    }
+    // Keep the original teaching tree tiny, but let a snapshot choose a
+    // page-sized fanout once for the entire build.
+    fn insert_with_limit(&mut self, key: Vec<u8>, record_id: RecordId, limit: usize) {
+        let split = self.root.insert(key, record_id, limit);
 
         let Some(split) = split else {
             return;
@@ -73,12 +81,12 @@ impl Default for BPlusTree {
 }
 
 impl Node {
-    fn insert(&mut self, key: Vec<u8>, record_id: RecordId) -> Option<Split> {
+    fn insert(&mut self, key: Vec<u8>, record_id: RecordId, limit: usize) -> Option<Split> {
         match self {
             Node::Leaf(leaf) => {
                 leaf.insert(key, record_id);
 
-                if leaf.entries.len() <= MAX_LEAF_ENTRIES {
+                if leaf.entries.len() <= limit {
                     return None;
                 }
 
@@ -89,7 +97,7 @@ impl Node {
                     right: Node::Leaf(right_leaf),
                 })
             }
-            Node::Internal(internal) => internal.insert(key, record_id),
+            Node::Internal(internal) => internal.insert(key, record_id, limit),
         }
     }
     fn get(&self, key: &[u8]) -> Option<RecordId> {
@@ -129,21 +137,19 @@ impl Node {
 }
 
 impl InternalNode {
-    fn insert(&mut self, key: Vec<u8>, record_id: RecordId) -> Option<Split> {
+    fn insert(&mut self, key: Vec<u8>, record_id: RecordId, limit: usize) -> Option<Split> {
         let child_index = self
             .keys
             .partition_point(|separator| separator.as_slice() <= &key);
 
-        let child_split = self.children[child_index].insert(key, record_id);
+        let child_split = self.children[child_index].insert(key, record_id, limit);
 
-        let Some(split) = child_split else {
-            return None;
-        };
+        let split = child_split?;
         self.keys.insert(child_index, split.separator_key);
 
         self.children.insert(child_index + 1, split.right);
 
-        if self.keys.len() <= MAX_INTERNAL_KEYS {
+        if self.keys.len() <= limit {
             return None;
         }
 
@@ -175,7 +181,12 @@ impl InternalNode {
         (separator_key, right_internal)
     }
     fn range(&self, start: &[u8], end: &[u8], results: &mut Vec<(Vec<u8>, RecordId)>) {
-        for child in self.children.iter() {
+        if start >= end {
+            return;
+        }
+        let first = self.keys.partition_point(|k| k.as_slice() <= start);
+        let last = self.keys.partition_point(|k| k.as_slice() < end);
+        for child in &self.children[first..=last] {
             child.range(start, end, results);
         }
     }
@@ -196,7 +207,7 @@ impl InternalNode {
         if !keys_are_sorted {
             return false;
         }
-        if self.keys.len() > MAX_INTERNAL_KEYS {
+        if self.keys.is_empty() || self.keys.len() > DEMO_ORDER {
             return false;
         }
         if self.children.len() != self.keys.len() + 1 {
@@ -300,7 +311,7 @@ impl LeafNode {
         lower_bound: Option<&[u8]>,
         upper_bound: Option<&[u8]>,
     ) -> bool {
-        if self.entries.len() > MAX_LEAF_ENTRIES {
+        if self.entries.len() > DEMO_ORDER || (depth > 0 && self.entries.len() < 2) {
             return false;
         }
         let keys_are_sorted = self

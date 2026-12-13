@@ -28,3 +28,22 @@ fn persists_ten_thousand_records() {
         );
     }
 }
+
+#[test]
+fn compact_removes_deleted_and_obsolete_values_without_losing_new_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.log");
+    let mut db = Database::open(&path).unwrap();
+    db.put(b"old".to_vec(), vec![2; 4096]).unwrap();
+    db.put(b"live".to_vec(), vec![3; 4096]).unwrap();
+    db.put(b"live".to_vec(), vec![4]).unwrap();
+    db.delete(b"old").unwrap();
+    db.compact().unwrap();
+    assert!(path.metadata().unwrap().len() < 100);
+    db.put(b"new".to_vec(), vec![5]).unwrap();
+    drop(db);
+    let db = Database::open(path).unwrap();
+    assert_eq!(db.get(b"old"), None);
+    assert_eq!(db.get(b"live"), Some(&[4][..]));
+    assert_eq!(db.get(b"new"), Some(&[5][..]));
+}

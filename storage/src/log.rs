@@ -8,6 +8,7 @@ use crate::{Error, Result, record::Record};
 
 pub(crate) struct Log {
     file: File,
+    path: std::path::PathBuf,
 }
 
 impl Log {
@@ -16,8 +17,35 @@ impl Log {
             .create(true)
             .read(true)
             .append(true)
-            .open(path)?;
-        Ok(Self { file })
+            .open(&path)?;
+        file.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => Error::Busy,
+            std::fs::TryLockError::Error(e) => Error::Io(e),
+        })?;
+        Ok(Self {
+            file,
+            path: std::fs::canonicalize(path)?,
+        })
+    }
+
+    pub(crate) fn compact(
+        &mut self,
+        index: &std::collections::HashMap<Vec<u8>, Vec<u8>>,
+    ) -> Result<()> {
+        let dir = self
+            .path
+            .parent()
+            .ok_or(Error::CorruptedRecord("missing log directory"))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.as_file().try_lock().map_err(|_| Error::Busy)?;
+        for (key, value) in index {
+            tmp.write_all(&Record::new(key.clone(), value.clone(), false).encode()?)?;
+        }
+        tmp.as_file().sync_all()?;
+        self.file = tmp.persist(&self.path).map_err(|e| e.error)?;
+        #[cfg(unix)]
+        File::open(dir)?.sync_all()?;
+        Ok(())
     }
     pub fn append(&mut self, record: &Record) -> Result<()> {
         let bytes = record.encode()?;

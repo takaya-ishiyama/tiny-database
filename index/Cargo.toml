@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-storage = { workspace = true}
-
-[dev-dependencies]
-  tempfile = "3.27.0"
+crc32fast = "1.5.2"
+storage.workspace = true
+tempfile = "3.27.0"
