@@ -2,7 +2,7 @@ use crate::{Error, Result};
 use crc32fast::hash;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Record {
+pub struct Record {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
     pub tombstone: bool,
@@ -77,7 +77,7 @@ impl Record {
         Ok(Self::new(key, value, tombstone))
     }
 
-    pub(crate) fn encoded_len(bytes: &[u8]) -> Result<usize> {
+    pub fn encoded_len(bytes: &[u8]) -> Result<usize> {
         if bytes.len() < HEADER_SIZE {
             return Err(Error::TruncatedRecord {
                 expected: HEADER_SIZE,
@@ -102,7 +102,7 @@ impl Record {
         Ok(expected_size)
     }
 
-    fn check_sizes(key_len: usize, value_len: usize) -> Result<()> {
+    pub fn check_sizes(key_len: usize, value_len: usize) -> Result<()> {
         if key_len > MAX_KEY_SIZE {
             return Err(Error::KeyTooLarge {
                 actual: key_len,

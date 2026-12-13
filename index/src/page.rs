@@ -20,15 +20,15 @@ const LEAF_NODE_TYPE: u8 = 1;
 const NO_NEXT_LEAF_PAGE: PageId = PageId::MAX;
 
 #[derive(Debug, PartialEq, Eq)]
-struct IndexHeaderPage {
-    root_page_id: PageId,
+pub(crate) struct IndexHeaderPage {
+    pub(crate) root_page_id: PageId,
 }
 
 impl IndexHeaderPage {
-    fn new(root_page_id: PageId) -> Self {
+    pub(crate) fn new(root_page_id: PageId) -> Self {
         Self { root_page_id }
     }
-    fn to_bytes(&self) -> [u8; PAGE_SIZE] {
+    pub(crate) fn to_bytes(&self) -> [u8; PAGE_SIZE] {
         let mut bytes = [0u8; PAGE_SIZE];
         bytes[MAGIC_OFFSET..MAGIC_OFFSET + 8].copy_from_slice(INDEX_MAGIC);
         bytes[VERSION_OFFSET..VERSION_OFFSET + 4]
@@ -37,7 +37,7 @@ impl IndexHeaderPage {
             .copy_from_slice(&self.root_page_id.to_le_bytes());
         bytes
     }
-    fn from_bytes(bytes: &[u8; PAGE_SIZE]) -> Result<Self> {
+    pub(crate) fn from_bytes(bytes: &[u8; PAGE_SIZE]) -> Result<Self> {
         let actual_magic: [u8; 8] = bytes[MAGIC_OFFSET..MAGIC_OFFSET + INDEX_MAGIC.len()]
             .try_into()
             .unwrap();
@@ -65,13 +65,6 @@ impl IndexHeaderPage {
         );
         Ok(Self { root_page_id })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LeafPageEntry {
-    key: Vec<u8>,
-    record_id: RecordId,
-    tombstone: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -104,6 +97,143 @@ impl LeafNodePage {
     }
 }
 
+use super::{
+    Node,
+    buffer::{BODY, Page, Pool},
+};
+use std::io::Read;
+
+const INTERNAL_NODE_TYPE: u8 = 2;
+const PREFIX: usize = NEXT_LEAF_PAGE_ID_OFFSET + 8;
+
+// Each leaf entry needs a key length, page ID and slot ID in addition to
+// its key. A separator needs two fewer bytes, so this bounds both.
+pub(crate) const fn capacity(key_len: usize) -> usize {
+    (BODY - PREFIX) / (12 + key_len)
+}
+
+// Write right-to-left, children before parents: all child/sibling pointers
+// strictly decrease. Readers can rule out cycles without a visited set.
+pub(crate) fn write_node(
+    pool: &mut Pool,
+    node: &Node,
+    next: &mut Option<PageId>,
+) -> Result<PageId> {
+    let mut body = Vec::new();
+    let mut bytes = match node {
+        Node::Leaf(leaf) => {
+            let mut page = LeafNodePage::empty();
+            page.next_leaf_page_id = *next;
+            let mut bytes = page.to_bytes();
+            bytes[1..3].copy_from_slice(&(leaf.entries.len() as u16).to_le_bytes());
+            for e in &leaf.entries {
+                body.extend_from_slice(&(e.key.len() as u16).to_le_bytes());
+                body.extend_from_slice(&e.key);
+                body.extend_from_slice(&e.record_id.page_id.to_le_bytes());
+                body.extend_from_slice(&e.record_id.slot_id.to_le_bytes());
+            }
+            bytes
+        }
+        Node::Internal(branch) => {
+            let mut children = Vec::new();
+            for child in branch.children.iter().rev() {
+                children.push(write_node(pool, child, next)?)
+            }
+            children.reverse();
+            let mut bytes = [0; PAGE_SIZE];
+            bytes[0] = INTERNAL_NODE_TYPE;
+            bytes[1..3].copy_from_slice(&(branch.keys.len() as u16).to_le_bytes());
+            bytes[3..PREFIX].copy_from_slice(&children[0].to_le_bytes());
+            for (key, child) in branch.keys.iter().zip(&children[1..]) {
+                body.extend_from_slice(&(key.len() as u16).to_le_bytes());
+                body.extend_from_slice(key);
+                body.extend_from_slice(&child.to_le_bytes());
+            }
+            bytes
+        }
+    };
+    if PREFIX + body.len() > BODY {
+        return Err(Error::PageFull);
+    }
+    bytes[PREFIX..PREFIX + body.len()].copy_from_slice(&body);
+    let id = pool.reserve()?;
+    pool.put(id, bytes)?;
+    if matches!(node, Node::Leaf(_)) {
+        *next = Some(id)
+    }
+    Ok(id)
+}
+
+pub(crate) enum DiskNode {
+    Leaf {
+        entries: Vec<(Vec<u8>, RecordId)>,
+        next: Option<PageId>,
+    },
+    Branch {
+        keys: Vec<Vec<u8>>,
+        children: Vec<PageId>,
+    },
+}
+
+fn read<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
+    let mut dst = [0u8; N];
+    bytes.read_exact(&mut dst)?;
+    Ok(dst)
+}
+
+impl DiskNode {
+    pub(crate) fn decode(id: PageId, page: &Page) -> Result<Self> {
+        let mut src = &page[..BODY];
+        let kind = read::<1>(&mut src)?[0];
+        let count = u16::from_le_bytes(read(&mut src)?) as usize;
+        let first = u64::from_le_bytes(read(&mut src)?);
+        let link = |ptr| {
+            if ptr == 0 || ptr >= id {
+                Err(Error::CorruptedPage("invalid node pointer"))
+            } else {
+                Ok(ptr)
+            }
+        };
+        let leaf = match kind {
+            LEAF_NODE_TYPE if count <= capacity(0) => true,
+            INTERNAL_NODE_TYPE if (1..=capacity(0)).contains(&count) => false,
+            _ => return Err(Error::CorruptedPage("invalid B+ node type/count")),
+        };
+        let mut keys = Vec::new();
+        let mut entries = Vec::new();
+        let mut children = Vec::new();
+        if !leaf {
+            children.push(link(first)?)
+        }
+        for _ in 0..count {
+            let len = u16::from_le_bytes(read(&mut src)?) as usize;
+            storage::record::Record::check_sizes(len, 0)?;
+            let mut key = vec![0; len];
+            src.read_exact(&mut key)?;
+            let page_id = link(u64::from_le_bytes(read(&mut src)?))?;
+            if leaf {
+                let slot_id = u16::from_le_bytes(read(&mut src)?);
+                entries.push((key, RecordId { page_id, slot_id }));
+            } else {
+                keys.push(key);
+                children.push(page_id);
+            }
+        }
+        if entries.windows(2).any(|e| e[0].0 >= e[1].0) || keys.windows(2).any(|k| k[0] >= k[1]) {
+            return Err(Error::CorruptedPage("unsorted B+ node"));
+        }
+        if leaf {
+            let next = if first == NO_NEXT_LEAF_PAGE {
+                None
+            } else {
+                Some(link(first)?)
+            };
+            Ok(Self::Leaf { entries, next })
+        } else {
+            Ok(Self::Branch { keys, children })
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

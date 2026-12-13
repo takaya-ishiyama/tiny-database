@@ -7,29 +7,57 @@ pub enum Error {
     /// An operation on the underlying storage failed.
     Io(io::Error),
     /// A key exceeded the configured on-disk limit.
-    KeyTooLarge { actual: usize, max: usize },
+    KeyTooLarge {
+        actual: usize,
+        max: usize,
+    },
     /// A value exceeded the configured on-disk limit.
-    ValueTooLarge { actual: usize, max: usize },
+    ValueTooLarge {
+        actual: usize,
+        max: usize,
+    },
     /// The input ended before a complete record could be read.
-    TruncatedRecord { expected: usize, actual: usize },
+    TruncatedRecord {
+        expected: usize,
+        actual: usize,
+    },
     /// A record contains a tombstone byte other than 0 or 1.
     InvalidTombstone(u8),
     /// The stored checksum does not match the record contents.
-    ChecksumMismatch { expected: u32, actual: u32 },
+    ChecksumMismatch {
+        expected: u32,
+        actual: u32,
+    },
     /// Record metadata is invalid even though all required bytes are present.
     CorruptedRecord(&'static str),
     /// Slotted-page metadata points outside the page or is otherwise inconsistent.
     CorruptedPage(&'static str),
     /// The requested page is outside the bounds of the file.
-    PageOutOfBounds { page_id: u64, page_count: u64 },
+    PageOutOfBounds {
+        page_id: u64,
+        page_count: u64,
+    },
     /// The page region after the file header is not page-aligned.
-    InvalidPageFileSize { actual: u64, page_size: u64 },
+    InvalidPageFileSize {
+        actual: u64,
+        page_size: u64,
+    },
     /// The file header does not match the expected magic bytes.
-    InvalidMagic { expected: [u8; 8], actual: [u8; 8] },
+    InvalidMagic {
+        expected: [u8; 8],
+        actual: [u8; 8],
+    },
     /// The file header does not match the expected format version.
-    UnsupportedFormatVersion { expected: u32, actual: u32 },
+    UnsupportedFormatVersion {
+        expected: u32,
+        actual: u32,
+    },
     /// The page does not have enough free space for another record and slot.
     PageFull,
+    Busy,
+    RecoveryRequired,
+    TransactionTooLarge,
+    CacheFull,
 }
 
 impl fmt::Display for Error {
@@ -80,6 +108,10 @@ impl fmt::Display for Error {
                 "unsupported format version: expected {}, found {}",
                 expected, actual
             ),
+            Self::Busy => write!(f, "database is locked or transaction timed out"),
+            Self::RecoveryRequired => write!(f, "I/O failed, reopen database before continuing"),
+            Self::TransactionTooLarge => write!(f, "transaction exceeds 16 MiB"),
+            Self::CacheFull => write!(f, "all buffer frames are pinned"),
             Self::PageFull => write!(f, "page is full"),
         }
     }
